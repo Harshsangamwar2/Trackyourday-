@@ -1,6 +1,21 @@
-﻿node_modules/
+# Dependencies
+node_modules/
+
+# Production and development builds
 dist/
+dev-dist/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+
+# Backup files
+*.backup
+*.backup.*
+src/App.backup.jsx
+audit-report.json
+
+# OS files
 .DS_Store
+Thumbs.db

@@ -1,16 +1,53 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Check, Plus, X, Flame, CalendarDays, BarChart3, Settings as SettingsIcon, Sun, Moon, Download, Bell } from "lucide-react";
+import {
+  Check,
+  Plus,
+  X,
+  Flame,
+  CalendarDays,
+  BarChart3,
+  Settings as SettingsIcon,
+  Sun,
+  Moon,
+  Download,
+  Bell,
+} from "lucide-react";
 import { getHabits, saveHabits } from "./storage.js";
 
 const STORAGE_KEY = "trackyourday-habits";
 const THEME_KEY = "trackyourday-theme";
 const REMINDER_KEY = "trackyourday-reminders";
+
+const PUSH_SUBSCRIPTIONS_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/push-subscriptions`;
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+
+  return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
+}
+
+function isIOSDevice() {
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+function isStandaloneApp() {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    navigator.standalone === true
+  );
+}
+
 const REMINDER_MESSAGES = [
   "Time for a productivity check! Review your tasks and update your progress.",
   "Keep your momentum going. Complete one pending task and protect your streak.",
   "Quick check-in: what have you accomplished, and what comes next?",
   "Your goals are waiting. Take one small step forward right now.",
-  "Don’t lose your streak. Finish one more task and make today count.",
+  "Don't lose your streak. Finish one more task and make today count.",
 ];
 
 const BASE = {
@@ -60,7 +97,7 @@ function loadTheme() {
   try {
     const saved = localStorage.getItem(THEME_KEY);
     return saved === "dark" || saved === "light" ? saved : "light";
-  } catch (e) {
+  } catch {
     return "light";
   }
 }
@@ -69,6 +106,7 @@ function localDateKey(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
+
   return `${year}-${month}-${day}`;
 }
 
@@ -92,18 +130,23 @@ function dayShortLabel(dateStr) {
 
 function greeting() {
   const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
+
+  if (h >= 5 && h < 12) return "Good morning";
+  if (h >= 12 && h < 17) return "Good afternoon";
+  if (h >= 17 && h < 20) return "Good evening";
+
+  return "Good night";
 }
 
 function lastNDays(n) {
   const out = [];
+
   for (let i = n - 1; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
     out.push(localDateKey(d));
   }
+
   return out;
 }
 
@@ -118,6 +161,7 @@ function calcStreak(completedDates) {
 
   while (true) {
     const key = localDateKey(cursor);
+
     if (set.has(key)) {
       streak += 1;
       cursor.setDate(cursor.getDate() - 1);
@@ -139,7 +183,7 @@ function loadHabits() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? JSON.parse(raw) : SEED_HABITS;
-  } catch (e) {
+  } catch {
     return SEED_HABITS;
   }
 }
@@ -161,6 +205,7 @@ function ProgressRing({ pct, size = 74, flame }) {
           stroke="rgba(246,241,231,0.18)"
           strokeWidth={stroke}
         />
+
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -197,6 +242,7 @@ function ConsistencyChart({ habits, colors }) {
     const total = habits.length;
     const done = habits.filter((h) => h.completedDates.includes(d)).length;
     const pct = total ? Math.round((done / total) * 100) : 0;
+
     return { date: d, pct };
   });
 
@@ -221,8 +267,8 @@ function ConsistencyChart({ habits, colors }) {
                   b.pct >= 100
                     ? colors.sage
                     : b.pct > 0
-                    ? colors.rule
-                    : colors.paperLine,
+                      ? colors.rule
+                      : colors.paperLine,
                 transition: "height 0.3s ease",
               }}
               title={`${b.date}: ${b.pct}%`}
@@ -247,9 +293,11 @@ function ConsistencyChart({ habits, colors }) {
 export default function App() {
   const [habits, setHabits] = useState([]);
   const [storageReady, setStorageReady] = useState(false);
+
   const [remindersEnabled, setRemindersEnabled] = useState(
     () => localStorage.getItem(REMINDER_KEY) === "true"
   );
+
   const [installPrompt, setInstallPrompt] = useState(null);
   const [installAvailable, setInstallAvailable] = useState(false);
   const [theme, setTheme] = useState(loadTheme);
@@ -258,11 +306,11 @@ export default function App() {
   const [error, setError] = useState("");
   const [justChecked, setJustChecked] = useState(null);
 
-  // Keeps today's date updated automatically.
   const [currentDay, setCurrentDay] = useState(() => todayStr());
 
   const COLORS = { ...BASE, ...THEME_COLORS[theme] };
 
+  // Keep today's date and greeting updated automatically.
   useEffect(() => {
     const refreshDay = () => {
       const newDay = todayStr();
@@ -292,6 +340,7 @@ export default function App() {
       });
   }, []);
 
+  // Load saved habits.
   useEffect(() => {
     let active = true;
 
@@ -317,6 +366,7 @@ export default function App() {
     };
   }, []);
 
+  // Detect whether the browser supports installation prompts.
   useEffect(() => {
     const handler = (event) => {
       event.preventDefault();
@@ -329,6 +379,42 @@ export default function App() {
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
+  // Synchronize reminder status with the actual push subscription.
+  useEffect(() => {
+    let cancelled = false;
+
+    const syncReminderStatus = async () => {
+      if (
+        !("Notification" in window) ||
+        !("serviceWorker" in navigator) ||
+        !("PushManager" in window)
+      ) {
+        return;
+      }
+
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
+
+        const enabled =
+          Boolean(subscription) && Notification.permission === "granted";
+
+        if (!cancelled) {
+          setRemindersEnabled(enabled);
+          localStorage.setItem(REMINDER_KEY, String(enabled));
+        }
+      } catch (error) {
+        console.error("Could not sync reminder status:", error);
+      }
+    };
+
+    syncReminderStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const installApp = async () => {
     if (!installPrompt) return;
 
@@ -339,101 +425,121 @@ export default function App() {
     setInstallAvailable(false);
   };
 
+  // Enable or disable server-side push notifications.
   const toggleReminders = async () => {
-    if (!remindersEnabled && !("Notification" in window)) {
-      setError("Notifications are not supported by this browser.");
+    setError("");
+
+    const publishableKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+
+    if (!publishableKey || !import.meta.env.VITE_SUPABASE_URL) {
+      setError("Supabase environment settings are missing.");
       return;
     }
 
-    if (
-      !remindersEnabled &&
-      Notification.permission !== "granted"
-    ) {
-      const permission = await Notification.requestPermission();
-
-      if (permission !== "granted") {
-        setError("Allow notifications in your browser to enable reminders.");
-        return;
+    try {
+      if (
+        !("Notification" in window) ||
+        !("serviceWorker" in navigator) ||
+        !("PushManager" in window)
+      ) {
+        throw new Error(
+          "Push notifications are not supported by this browser. Please use an updated browser."
+        );
       }
-    }
 
-    const next = !remindersEnabled;
+      if (isIOSDevice() && !isStandaloneApp()) {
+        throw new Error(
+          "On iPhone or iPad, first add TrackYourDay to your Home Screen, open it from there, and then enable reminders."
+        );
+      }
 
-    setRemindersEnabled(next);
-    localStorage.setItem(REMINDER_KEY, String(next));
-    localStorage.setItem(
-      "trackyourday-reminder-next-at",
-      String(Date.now() + 5 * 60 * 60 * 1000)
-    );
-  };
+      // Disable reminders.
+      if (remindersEnabled) {
+        const registration = await navigator.serviceWorker.getRegistration();
 
-  // Reminders while the app is open.
-  useEffect(() => {
-    if (
-      !remindersEnabled ||
-      !("Notification" in window) ||
-      Notification.permission !== "granted"
-    ) {
-      return undefined;
-    }
+        const subscription = registration
+          ? await registration.pushManager.getSubscription()
+          : null;
 
-    let timeout;
+        if (subscription) {
+          const response = await fetch(PUSH_SUBSCRIPTIONS_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: publishableKey,
+            },
+            body: JSON.stringify({
+              action: "unsubscribe",
+              subscription: subscription.toJSON(),
+            }),
+          });
 
-    const schedule = () => {
-      const now = Date.now();
-
-      const storedAt =
-        Number(localStorage.getItem("trackyourday-reminder-next-at")) ||
-        now + 5 * 60 * 60 * 1000;
-
-      const delay = Math.max(0, storedAt - now);
-
-      timeout = window.setTimeout(async () => {
-        const index =
-          Number(
-            localStorage.getItem("trackyourday-reminder-index") || 0
-          ) % REMINDER_MESSAGES.length;
-
-        const message = REMINDER_MESSAGES[index];
-
-        try {
-          const registration = await navigator.serviceWorker?.ready;
-
-          if (registration?.showNotification) {
-            await registration.showNotification("TrackYourDay", {
-              body: message,
-              icon: "/icon-192.png",
-              badge: "/icon-192.png",
-              tag: "trackyourday-productivity",
-            });
-          } else {
-            new Notification("TrackYourDay", {
-              body: message,
-              icon: "/icon-192.png",
-            });
+          if (!response.ok) {
+            throw new Error("Could not disable reminders on the server.");
           }
-        } catch (e) {
-          // Ignore notification errors.
+
+          await subscription.unsubscribe();
         }
 
-        localStorage.setItem(
-          "trackyourday-reminder-index",
-          String((index + 1) % REMINDER_MESSAGES.length)
+        setRemindersEnabled(false);
+        localStorage.setItem(REMINDER_KEY, "false");
+
+        return;
+      }
+
+      // Enable reminders.
+      if (!vapidPublicKey) {
+        throw new Error("VAPID public key is missing.");
+      }
+
+      let permission = Notification.permission;
+
+      if (permission !== "granted") {
+        permission = await Notification.requestPermission();
+      }
+
+      if (permission !== "granted") {
+        throw new Error("Please allow notifications in your browser.");
+      }
+
+      const registration = await navigator.serviceWorker.ready;
+
+      let subscription = await registration.pushManager.getSubscription();
+
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        });
+      }
+
+      const response = await fetch(PUSH_SUBSCRIPTIONS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: publishableKey,
+        },
+        body: JSON.stringify({
+          action: "subscribe",
+          subscription: subscription.toJSON(),
+        }),
+      });
+
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+
+        throw new Error(
+          result.error || "Could not save your push subscription."
         );
+      }
 
-        localStorage.setItem(
-          "trackyourday-reminder-next-at",
-          String(Date.now() + 5 * 60 * 60 * 1000)
-        );
-
-        schedule();
-      }, delay);
-    };
-
-    schedule();
-
-    return () => window.clearTimeout(timeout);
-  }, [remindersEnabled]);
+      setRemindersEnabled(true);
+      localStorage.setItem(REMINDER_KEY, "true");
+    } catch (err) {
+      setError(err.message || "Could not update reminders.");
+    }
+  };
 
   const updateHabits = (updater) => {
     if (!storageReady) return;
@@ -443,6 +549,7 @@ export default function App() {
         typeof updater === "function" ? updater(prev) : updater;
 
       persist(next);
+
       return next;
     });
   };
@@ -452,7 +559,7 @@ export default function App() {
 
     try {
       localStorage.setItem(THEME_KEY, next);
-    } catch (e) {
+    } catch {
       // Ignore storage errors.
     }
   };
@@ -1038,9 +1145,7 @@ export default function App() {
                     background: remindersEnabled
                       ? COLORS.sageSoft
                       : COLORS.ink,
-                    color: remindersEnabled
-                      ? COLORS.sage
-                      : "#F6F1E7",
+                    color: remindersEnabled ? COLORS.sage : "#F6F1E7",
                   }}
                 >
                   {remindersEnabled
@@ -1081,6 +1186,20 @@ export default function App() {
                   Install the app on supported browsers for an app-like
                   experience.
                 </p>
+
+                {isIOSDevice() && !isStandaloneApp() && (
+                  <p
+                    style={{
+                      fontFamily: "'Inter', sans-serif",
+                      color: COLORS.muted,
+                    }}
+                    className="text-xs mb-3"
+                  >
+                    On iPhone or iPad: open this site in Safari, tap Share,
+                    select Add to Home Screen, then open TrackYourDay from your
+                    Home Screen to enable notifications.
+                  </p>
+                )}
 
                 <button
                   onClick={installApp}
